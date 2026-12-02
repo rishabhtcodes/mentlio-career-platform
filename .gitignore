@@ -43,12 +43,13 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# markdown files (ignore all except requirements and readme)
+# markdown & document deliverables (ignore all .md except requirements and readme, plus .docx)
 *.md
 !readme.md
 !README.md
 !requirements.md
 !REQUIREMENTS.md
+*.docx
 figures/
 scripts/sync-vercel-env.cjs
 
