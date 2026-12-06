@@ -310,9 +310,7 @@ export function AppSidebar() {
               {/* Top section with user details */}
               <div className="flex items-center gap-4 bg-blue-100/90 p-2 font-inter overflow-hidden">
                 <Image
-                  src={
-                    user?.avatar || `/user${Math.ceil(Math.random() * 5)}.png`
-                  }
+                  src={user?.avatar || "/user.png"}
                   alt="User Avatar"
                   width={48}
                   height={48}
