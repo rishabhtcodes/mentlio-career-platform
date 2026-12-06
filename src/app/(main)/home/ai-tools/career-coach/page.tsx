@@ -131,22 +131,22 @@ const CareerCoach = () => {
       const data = await getUserQuizData(user.id);
       setQuizData(data);
 
-      const firstQuiz = data[0];
-      const options = firstQuiz.quizInfo?.careerOptions;
+      const firstQuiz = Array.isArray(data) ? data[0] : undefined;
+      if (firstQuiz) {
+        const options = firstQuiz.quizInfo?.careerOptions;
 
-      if (Array.isArray(options)) {
-        setCareerSkillOptions(options);
-        // console.log("Career Options:", options);
-      }
-      const summary = firstQuiz.quizInfo?.summary;
-      if (typeof summary === "string") {
-        setQuizSummary(summary);
-        // console.log("summary--------",summary);
-      }
+        if (Array.isArray(options)) {
+          setCareerSkillOptions(options);
+        }
+        const summary = firstQuiz.quizInfo?.summary;
+        if (typeof summary === "string") {
+          setQuizSummary(summary);
+        }
 
-      const stream = firstQuiz.quizInfo?.stream;
-      if (typeof stream === "string") {
-        setQuizStream(stream);
+        const stream = firstQuiz.quizInfo?.stream;
+        if (typeof stream === "string") {
+          setQuizStream(stream);
+        }
       }
 
       setQuizDataLoading(false);

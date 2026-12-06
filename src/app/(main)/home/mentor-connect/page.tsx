@@ -22,7 +22,7 @@ import {
   getRandomMentorVideos,
 } from "@/lib/functions/dbActions";
 import { DBMentor } from "@/lib/types/allTypes";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import Image from "next/image";
 import Link from "next/link";
@@ -31,7 +31,7 @@ import { Award, Grid2X2, List, Ribbon, Star } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Video } from "@imagekit/next";
 import { useUserData } from "@/context/UserDataProvider";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import styled from "styled-components";
 import { useQuizData } from "@/context/userQuizProvider";
 
@@ -49,8 +49,17 @@ interface MentorVideo {
 }
 
 export default function MentorConnect() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center font-inter text-sm text-gray-500">Loading mentors...</div>}>
+      <MentorConnectContent />
+    </Suspense>
+  );
+}
+
+function MentorConnectContent() {
   const { user } = useUserData();
   const { quizData } = useQuizData();
+  const searchParams = useSearchParams();
   const [mentorData, setMentorData] = useState<DBMentor[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -63,6 +72,13 @@ export default function MentorConnect() {
   const router = useRouter();
 
   const [exactMatches, setExactMatches] = useState(0);
+  const [searchQuery, setSearchQuery] = useState(searchParams.get("q") || "");
+  const [availableOnly, setAvailableOnly] = useState(false);
+
+  useEffect(() => {
+    const q = searchParams.get("q") || "";
+    setSearchQuery(q);
+  }, [searchParams]);
 
   useEffect(() => {
     const fetchVideos = async () => {
@@ -87,7 +103,7 @@ export default function MentorConnect() {
       total: total,
     } = await getAllMentorsPaginated(
       pageNum,
-      6,
+      searchQuery.trim() ? 24 : 6,
       quizData?.selectedCareer || "software engineer"
     );
 
@@ -109,6 +125,24 @@ export default function MentorConnect() {
   useEffect(() => {
     loadMentors(1);
   }, [quizData?.selectedCareer]);
+
+  const filteredMentors = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    return mentorData.filter((m) => {
+      if (availableOnly && m.availability === false) return false;
+      if (!needle) return true;
+      const haystack = [
+        m.full_name,
+        m.current_position,
+        m.bio,
+        ...(Array.isArray(m.expertise) ? m.expertise : []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [mentorData, searchQuery, availableOnly]);
   const borderColors = [
     "border-blue-500",
     "border-green-500",
@@ -229,6 +263,8 @@ export default function MentorConnect() {
             <div className="flex items-center w-[300px] bg-white border border-gray-200 rounded-lg px-3 ">
               <LuSearch className="text-lg text-gray-600 ml-2" />
               <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search mentors"
                 className="bg-transparent border-none shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 text-sm"
               />
@@ -237,7 +273,11 @@ export default function MentorConnect() {
             <div className="flex items-center gap-4 font-inter text-sm py-2 px-3 bg-white shadow rounded-md">
               <StyledWrapper>
                 <label className="switch">
-                  <input type="checkbox" />
+                  <input
+                    type="checkbox"
+                    checked={availableOnly}
+                    onChange={(e) => setAvailableOnly(e.target.checked)}
+                  />
                   <span className="slider" />
                 </label>
               </StyledWrapper>
@@ -261,8 +301,13 @@ export default function MentorConnect() {
         </div>
 
         {/* ALL mentors */}
+        {!loadingMentors && filteredMentors.length === 0 ? (
+          <div className="max-w-[600px] mx-auto mt-10 p-6 bg-white border border-gray-200 rounded-lg text-center font-inter text-sm text-gray-600">
+            No mentors matched your current search or availability filter.
+          </div>
+        ) : null}
         <div className="grid grid-cols-2 md:grid-cols-3 mt-5  lg:gap-x-12 md:gap-x-8 gap-y-14 px-2 max-w-[1260px] mx-auto">
-          {mentorData.map((mentor) => {
+          {filteredMentors.map((mentor) => {
             const bgColor = getRandomBgColor(mentor.id);
             const borderColor = getRandomBorderColor(mentor.id);
             return (

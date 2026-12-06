@@ -16,7 +16,7 @@ const Room = ({ params }: { params: Promise<{ roomid: string }> | { roomid: stri
   // @ts-ignore
   const unwrappedParams = React.use ? React.use(params) : params;
   const roomID = (unwrappedParams && (unwrappedParams as any).roomid) || "";
-  const { mentor } = useUserData();
+  const { user, mentor } = useUserData();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const zpRef = useRef<any>(null);
@@ -47,7 +47,10 @@ const Room = ({ params }: { params: Promise<{ roomid: string }> | { roomid: stri
         const tokenRes = await fetch("/api/zego/token", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ roomID, userName: mentor?.full_name || "Mentlio user" }),
+          body: JSON.stringify({
+            roomID,
+            userName: user?.userName || mentor?.full_name || "Mentlio user",
+          }),
         });
 
         if (!tokenRes.ok) {

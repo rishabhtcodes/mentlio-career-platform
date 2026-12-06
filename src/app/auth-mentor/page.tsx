@@ -2,45 +2,75 @@
 "use client";
 
 import Image from "next/image";
-// import { MarqueeDemo } from "./_components/MarqueeLogin";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { useRef, useState } from "react";
-import { LuChevronRight, LuInfo, LuLoader } from "react-icons/lu";
+import { useEffect, useState } from "react";
+import { LuChevronRight, LuEye, LuEyeOff, LuInfo, LuLoader } from "react-icons/lu";
 import { AnimatedGradientTextDemo } from "@/app/auth/_components/GerdaientText";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
-import HCaptcha from "@hcaptcha/react-hcaptcha";
 import Link from "next/link";
 import { MarqueeDemo } from "../auth/_components/MarqueeLogin";
+import { validateEmail } from "@/lib/validation/contact";
 
-export default function AuthPage() {
-  const captchaRef = useRef<HCaptcha>(null);
+export default function MentorAuthPage() {
   const router = useRouter();
-  // const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
+  const [showPassword, setShowPassword] = useState<boolean>(false);
 
+  const [fullName, setFullName] = useState<string>("");
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   // signup - create account, signin - login
   const [isSignup, setIsSignup] = useState<boolean>(false);
   const supabase = createClient();
 
-  async function HandleAuth() {
-    setLoading(true);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const errParam = params.get("error");
+    if (errParam) {
+      setError(errParam);
+    }
+  }, []);
+
+  async function HandleAuth(e?: React.FormEvent) {
+    if (e) e.preventDefault();
     setError("");
+
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error);
+      return;
+    }
+
+    if (isSignup) {
+      const trimmedName = fullName.trim();
+      if (trimmedName.length < 2) {
+        setError("Please enter your full name (at least 2 characters).");
+        return;
+      }
+      if (password.length < 6) {
+        setError("Password must be at least 6 characters long.");
+        return;
+      }
+    } else if (!password) {
+      setError("Please enter your password.");
+      return;
+    }
+
+    setLoading(true);
     try {
       if (isSignup) {
         const { data, error } = await supabase.auth.signUp({
-          email,
+          email: emailCheck.normalized,
           password,
           options: {
-            data: { role: "mentor" },
+            data: { role: "mentor", full_name: fullName.trim() },
             emailRedirectTo: `${window.location.origin}/email-verified`,
-            // captchaToken: token || undefined,
           },
         });
 
@@ -50,36 +80,39 @@ export default function AuthPage() {
           return;
         }
         if (data.session) {
+          toast.success("Mentor account created! Completing your profile...");
           router.push("/auth-mentor/callback");
         }
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
-          email,
+          email: emailCheck.normalized,
           password,
-          options: {
-            // captchaToken: token || undefined,
-          },
         });
 
         if (error) throw error;
         if (data.session) {
-          router.push("/auth-mentor/callback");
+          const resolvedRole =
+            (data.user as any)?.role || data.user?.user_metadata?.role;
+          if (resolvedRole === "mentor") {
+            router.push("/auth-mentor/callback");
+          } else {
+            toast.info("Student account detected — opening Student Portal.");
+            router.push("/auth/callback");
+          }
         }
       }
     } catch (err: any) {
-      setError(err.error_description || err.message);
+      setError(err.error_description || err.message || "Authentication failed.");
     } finally {
-      // captchaRef.current?.resetCaptcha();
-      // setToken("");
       setLoading(false);
     }
   }
 
   return (
     <section>
-      <main className="flex lg:flex-row gap-10">
+      <main className="flex min-h-screen lg:flex-row gap-10">
         {/* LEFT SIDE */}
-        <div className="h-screen w-[56%] bg-slate-900 relative">
+        <div className="hidden lg:block h-screen w-[56%] bg-slate-900 relative">
           {/* Cosmic Aurora */}
           <div
             className="absolute inset-0 z-0"
@@ -118,7 +151,7 @@ export default function AuthPage() {
         </div>
 
         {/* RIGHT SIDE */}
-        <div className="flex-1">
+        <div className="flex-1 py-8 px-4">
           <div className="w-full h-full flex flex-col items-center justify-center">
             <Link href="/web">
               <div className="flex items-center mb-10">
@@ -127,7 +160,6 @@ export default function AuthPage() {
                   alt="logo"
                   width={80}
                   height={80}
-                  className=""
                 />
 
                 <h1 className="font-raleway text-3xl font-bold">Mentlio</h1>
@@ -138,81 +170,139 @@ export default function AuthPage() {
               Mentor Portal
             </p>
 
-            {/* ---- */}
             <p className="font-inter text-lg font-light mb-7">
               {" "}
               Continue with{" "}
-              <span className="font-medium font-raleway  text-blue-500  ml-4">
+              <span className="font-medium font-raleway text-blue-500 ml-2">
                 {isSignup ? "Creating Account" : "Logging In"}
               </span>
             </p>
 
-            <div className="flex flex-col gap-5 w-full max-w-[320px] mx-auto ">
-              <div className="flex items-center justify-center gap-2 ">
-                <Label className="font-inter">Email</Label>
+            <form
+              onSubmit={HandleAuth}
+              noValidate
+              className="flex flex-col gap-4 w-full max-w-[320px] mx-auto"
+            >
+              {isSignup && (
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="mentor-fullname" className="font-inter text-xs text-muted-foreground">
+                    Full Name
+                  </Label>
+                  <Input
+                    id="mentor-fullname"
+                    placeholder="Enter your full name"
+                    type="text"
+                    autoComplete="name"
+                    value={fullName}
+                    onChange={(e) => {
+                      setFullName(e.target.value);
+                      if (error) setError("");
+                    }}
+                    className="w-full rounded border"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="mentor-email" className="font-inter text-xs text-muted-foreground">
+                  Email
+                </Label>
                 <Input
+                  id="mentor-email"
                   placeholder="Enter your email"
                   type="email"
+                  autoComplete="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded border "
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError("");
+                  }}
+                  className="w-full rounded border"
                 />
               </div>
-              <div className="flex items-center justify-center gap-2 mb-5">
-                <Label className="font-inter">Pass</Label>
-                <Input
-                  placeholder="Enter your password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded border "
-                />
+
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="mentor-password" className="font-inter text-xs text-muted-foreground">
+                  Password
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="mentor-password"
+                    placeholder={isSignup ? "Create a password (min. 6 chars)" : "Enter your password"}
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={isSignup ? "new-password" : "current-password"}
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (error) setError("");
+                    }}
+                    className="w-full rounded border pr-10"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    {showPassword ? <LuEyeOff size={16} /> : <LuEye size={16} />}
+                  </button>
+                </div>
               </div>
-              {/* 👇 hCaptcha here */}
-              {/* <HCaptcha
-                sitekey={process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY!}
-                onVerify={(captchaToken) => setToken(captchaToken)}
-                ref={captchaRef}
-                size="invisible"
-                //  size="compact"
-              /> */}
+
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-inter text-red-700 flex items-start gap-2"
+                >
+                  <LuInfo className="shrink-0 mt-0.5" size={14} />
+                  <span>{error}</span>
+                </div>
+              )}
 
               <Button
-                className="rounded border font-raleway cursor-pointer bg-black"
+                type="submit"
+                className="rounded border font-raleway cursor-pointer bg-black text-white hover:bg-neutral-800 w-full py-2.5 mt-1"
                 disabled={loading}
-                onClick={HandleAuth}
               >
                 {loading ? (
                   <>
-                    <LuLoader className="animate-spin" />
+                    <LuLoader className="animate-spin mr-2" />
                     {isSignup ? "Signing up..." : "Signing in..."}
                   </>
                 ) : (
                   <>
                     {isSignup ? "Sign Up" : "Sign In"}
-                    <LuChevronRight />
+                    <LuChevronRight className="ml-1" />
                   </>
                 )}
               </Button>
 
-              <p className="font-inter text-sm font-light">
+              <p className="font-inter text-sm font-light text-center">
                 {isSignup
                   ? "Already have an account?"
                   : "Don't have an account?"}{" "}
-                <span
-                  className="font-medium text-blue-500 text-sm font-raleway cursor-pointer"
-                  onClick={() => setIsSignup(!isSignup)}
+                <button
+                  type="button"
+                  className="font-medium text-blue-500 text-sm font-raleway cursor-pointer hover:underline"
+                  onClick={() => {
+                    setIsSignup(!isSignup);
+                    setError("");
+                  }}
                 >
                   {isSignup ? "Sign In" : "Sign Up"}
-                </span>
+                </button>
               </p>
-            </div>
 
-            {error && (
-              <p className="font-sora text-sm text-gray-600 text-center mt-10">
-                <LuInfo className="mr-2 inline" /> {error}
+              <p className="text-xs font-medium pt-2 text-center text-muted-foreground">
+                Are you a Student?{" "}
+                <Link
+                  href="/auth"
+                  className="text-blue-500 cursor-pointer hover:underline"
+                >
+                  Go to Student Sign In
+                </Link>
               </p>
-            )}
+            </form>
           </div>
         </div>
       </main>

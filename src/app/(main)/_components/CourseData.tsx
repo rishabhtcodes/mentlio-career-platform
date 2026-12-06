@@ -141,7 +141,7 @@ export default function CareerCourses() {
     if (!quizData?.selectedCareer) return;
 
     const fetchVideos = async () => {
-      setLoading(true);
+      setLoadingV(true);
       setVideosError("");
       try {
         const searchQuery = encodeURIComponent(quizData.selectedCareer);

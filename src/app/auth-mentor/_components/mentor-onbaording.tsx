@@ -33,6 +33,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useUserData } from "@/context/UserDataProvider";
 import { useRouter } from "next/navigation";
 import { LucideLoader2 } from "lucide-react";
+import { validateMobileNumber } from "@/lib/validation/contact";
 
 type MentorOnboardingData = {
   fullName: string;
@@ -94,9 +95,10 @@ export function MentorOnboarding({
   const [step, setStep] = React.useState(1);
   const total = 3;
   const supabase = createClient();
-  const { mentor } = useUserData();
+  const { mentor, ensureUserInDB } = useUserData();
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [touchedStep1, setTouchedStep1] = React.useState(false);
   const router = useRouter();
 
   const [data, setData] = React.useState<MentorOnboardingData>({
@@ -108,12 +110,19 @@ export function MentorOnboarding({
     expertise: initial?.expertise ?? [],
   });
 
+  React.useEffect(() => {
+    if (mentor?.full_name && !data.fullName) {
+      setData((d) => ({ ...d, fullName: d.fullName || mentor.full_name }));
+    }
+  }, [mentor?.full_name]);
+
   const [expertiseOpen, setExpertiseOpen] = React.useState(false);
 
   const update = <K extends keyof MentorOnboardingData>(
     key: K,
     value: MentorOnboardingData[K]
   ) => {
+    setTouchedStep1(true);
     setData((d) => ({ ...d, [key]: value }));
   };
 
@@ -142,9 +151,21 @@ export function MentorOnboarding({
     });
   };
 
+  const step1Errors = React.useMemo(() => {
+    const errs: { fullName?: string; phone?: string } = {};
+    if (data.fullName.trim().length < 2) {
+      errs.fullName = "Please enter your full name (at least 2 characters).";
+    }
+    const phoneCheck = validateMobileNumber(data.phone);
+    if (!phoneCheck.valid) {
+      errs.phone = phoneCheck.error;
+    }
+    return errs;
+  }, [data.fullName, data.phone]);
+
   const stepValid = React.useMemo(() => {
     if (step === 1) {
-      return data.fullName.trim().length >= 2 && data.phone.trim().length >= 7;
+      return Object.keys(step1Errors).length === 0;
     }
     if (step === 2) {
       return data.occupation.trim().length > 0;
@@ -156,52 +177,72 @@ export function MentorOnboarding({
       );
     }
     return false;
-  }, [step, data]);
+  }, [step, data, step1Errors]);
 
   const next = () => {
+    if (step === 1 && !stepValid) {
+      setTouchedStep1(true);
+      setError(step1Errors.fullName || step1Errors.phone || "Please complete required fields.");
+      return;
+    }
     if (!stepValid) return;
+    setError(null);
     setStep((s) => Math.min(total, s + 1));
   };
 
-  const back = () => setStep((s) => Math.max(1, s - 1));
+  const back = () => {
+    setError(null);
+    setStep((s) => Math.max(1, s - 1));
+  };
 
   const handleComplete = React.useCallback(
     async (payload: MentorOnboardingData) => {
+      if (!mentor?.id) {
+        setError("Your mentor session is still loading. Please try again in a moment.");
+        return;
+      }
+      const phoneCheck = validateMobileNumber(payload.phone);
+      if (!phoneCheck.valid) {
+        setStep(1);
+        setTouchedStep1(true);
+        setError(phoneCheck.error);
+        return;
+      }
+
       setLoading(true);
       setError(null);
 
       try {
-        console.log("Mentor onboarding submitted:", payload);
-
         // lowercase transform
         const normalizedData = {
-          full_name: payload.fullName,
-          phone: payload.phone || null,
-          linkedin: payload.linkedAccount || null,
-          bio: payload.bio || null,
+          full_name: payload.fullName.trim(),
+          phone: phoneCheck.normalized,
+          linkedin: payload.linkedAccount?.trim() || null,
+          bio: payload.bio?.trim() || null,
           current_position: payload.occupation.toLowerCase(),
           expertise: payload.expertise.map((e) => e.toLowerCase()),
-          is_verified:true
+          is_verified: true,
         };
 
         // update mentor record
         const { error: updateError } = await supabase
           .from("mentors")
           .update(normalizedData)
-          .eq("id", mentor?.id);
+          .eq("id", mentor.id);
 
         if (updateError) throw updateError;
 
         localStorage.setItem("isOnboardingDoneMentor", "true");
+        await ensureUserInDB();
         router.push("/dashboard");
       } catch (error: any) {
         console.error("Onboarding error:", error.message);
-        setError(error.message);
+        setError(error.message || "Failed to save onboarding details.");
       } finally {
         setLoading(false);
       }
     },
-    [mentor?.id, router]
+    [ensureUserInDB, mentor?.id, router, supabase]
   );
 
   const submit = (e: React.FormEvent) => {
@@ -252,38 +293,52 @@ export function MentorOnboarding({
 
       {step === 1 && (
         <section aria-label="Basic details" className="flex flex-col gap-4 ">
-          <div className="flex  gap-4">
-            <Label
-              htmlFor="fullName"
-              className="whitespace-nowrap font-raleway font-semibold"
-            >
-              Full name
-            </Label>
-            <Input
-              id="fullName"
-              placeholder="e.g., Priya Sharma"
-              value={data.fullName}
-              onChange={(e) => update("fullName", e.target.value)}
-              required
-            />
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-4">
+              <Label
+                htmlFor="fullName"
+                className="whitespace-nowrap font-raleway font-semibold w-28"
+              >
+                Full name
+              </Label>
+              <Input
+                id="fullName"
+                placeholder="e.g., Priya Sharma"
+                value={data.fullName}
+                onChange={(e) => update("fullName", e.target.value)}
+                required
+              />
+            </div>
+            {touchedStep1 && step1Errors.fullName && (
+              <p className="text-xs text-red-600 font-inter ml-32">{step1Errors.fullName}</p>
+            )}
           </div>
 
-          <div className="flex gap-10">
-            <Label
-              htmlFor="phone"
-              className="whitespace-nowrap font-raleway font-semibold"
-            >
-              Phone
-            </Label>
-            <Input
-              id="phone"
-              type="tel"
-              inputMode="tel"
-              placeholder="+91 98765 43210"
-              value={data.phone}
-              onChange={(e) => update("phone", e.target.value)}
-              required
-            />
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-4">
+              <Label
+                htmlFor="phone"
+                className="whitespace-nowrap font-raleway font-semibold w-28"
+              >
+                Mobile No.
+              </Label>
+              <Input
+                id="phone"
+                type="tel"
+                inputMode="tel"
+                placeholder="+91 98765 43210"
+                value={data.phone}
+                onChange={(e) => update("phone", e.target.value)}
+                required
+              />
+            </div>
+            {touchedStep1 && step1Errors.phone ? (
+              <p className="text-xs text-red-600 font-inter ml-32">{step1Errors.phone}</p>
+            ) : (
+              <p className="text-xs text-muted-foreground font-inter ml-32">
+                Enter a valid 10-digit mobile number or +country code
+              </p>
+            )}
           </div>
 
           {/* <div className="flex flex-col gap-2 mt-4">
@@ -433,6 +488,12 @@ export function MentorOnboarding({
         </section>
       )}
 
+      {error && (
+        <p role="alert" className="text-xs text-red-600 font-inter">
+          {error}
+        </p>
+      )}
+
       <footer className="mt-2 flex items-center justify-between gap-3">
         <Button
           variant="outline"
@@ -448,7 +509,6 @@ export function MentorOnboarding({
           <Button
             type="button"
             onClick={next}
-            disabled={!stepValid}
             className="cursor-pointer"
           >
             Next <LuChevronRight className="ml-2" />

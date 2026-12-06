@@ -31,7 +31,7 @@ import { motion } from "framer-motion";
 import { Users, Video, Briefcase } from "lucide-react";
 
 export default function Quiz() {
-  const { user } = useUserData();
+  const { user, ensureUserInDB } = useUserData();
   const supabase = createClient();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -53,44 +53,42 @@ export default function Quiz() {
     return <p>Loading user data...</p>;
   }
 
+  const normalizedStatus = current_status.trim().toLowerCase();
   const statusToKeyMap: Record<string, keyof QuizData> = {
+    "10th student": "10",
     "12th student": "12",
+    diploma: "diploma",
     "diploma student": "diploma",
     graduate: "graduate",
     "working professional": "working professional",
   };
 
-  const gradeKey = statusToKeyMap[current_status];
+  const gradeKey: keyof QuizData = statusToKeyMap[normalizedStatus] || "12";
 
   const adjustedFocus =
-    current_status === "12th student"
+    normalizedStatus === "12th student" || normalizedStatus === "10th student"
       ? "choose career paths"
       : "career/ path guidance";
 
-  // const gradeKey = current_status as keyof QuizData;
-
-  // function getQuizSet(
-  //   gradeKey: keyof QuizData,
-  //   current_status: string,
-  //   mainFocus: string
-  // ): QuizSection | undefined {
-  //   const block = (
-  //     quizData[gradeKey] as Record<string, Record<string, QuizSection>>
-  //   )[current_status];
-  //   return block?.[mainFocus];
-  // }
-
-  // const quizSet = getQuizSet(gradeKey, current_status, mainFocus);
-
   function getQuizSet(
-    gradeKey: keyof QuizData,
-    current_status: string,
-    mainFocus: string
+    gKey: keyof QuizData,
+    rawStatus: string,
+    focus: string
   ): QuizSection | undefined {
-    const block = (
-      quizData[gradeKey] as Record<string, Record<string, QuizSection>>
-    )[current_status];
-    return block?.[mainFocus];
+    const gradeBlock = quizData[gKey] as
+      | Record<string, Record<string, QuizSection>>
+      | undefined;
+    if (!gradeBlock) return undefined;
+    const block =
+      gradeBlock[rawStatus.trim().toLowerCase()] ||
+      Object.values(gradeBlock)[0];
+    if (!block) return undefined;
+    const normalizedFocus = (mainFocus || "").trim().toLowerCase();
+    return (
+      block[normalizedFocus] ||
+      block[focus] ||
+      Object.values(block)[0]
+    );
   }
 
   const quizSet = getQuizSet(gradeKey, current_status, adjustedFocus);
@@ -189,6 +187,7 @@ export default function Quiz() {
       }
 
       localStorage.setItem("quizDone", "true");
+      await ensureUserInDB();
       toast.success("Quiz submitted successfully!");
       router.push("/home");
     } catch (err: any) {

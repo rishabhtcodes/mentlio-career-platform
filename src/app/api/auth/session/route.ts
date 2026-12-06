@@ -23,12 +23,14 @@ export async function GET() {
       return NextResponse.json({ user: null, session: null });
     }
 
+    const provider = profile.passwordHash ? "email" : "oauth";
     const { passwordHash: _, ...safeProfile } = profile;
 
     const userObj = {
       id: String(safeProfile.id),
       email: session.email,
       role: session.role,
+      app_metadata: { provider },
       user_metadata: {
         full_name: safeProfile.userName || safeProfile.full_name,
         role: session.role,

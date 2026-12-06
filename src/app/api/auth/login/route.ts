@@ -2,20 +2,26 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyPassword } from "@/lib/auth/password";
 import { createSessionToken, setServerSessionCookie } from "@/lib/auth/session";
 import { getTable } from "@/lib/auth/db";
+import { validateEmail } from "@/lib/validation/contact";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { email, password, role } = body;
 
-    if (!email || !password) {
+    if (!email || !password || typeof password !== "string") {
       return NextResponse.json(
         { error: "Please enter both email and password." },
         { status: 400 }
       );
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      return NextResponse.json({ error: emailCheck.error }, { status: 400 });
+    }
+
+    const normalizedEmail = emailCheck.normalized;
 
     // Look in users table and mentors table
     const users = getTable("users");
@@ -84,6 +90,7 @@ export async function POST(req: NextRequest) {
         id: userId,
         email: normalizedEmail,
         role: userRole,
+        app_metadata: { provider: "email" },
         user_metadata: {
           full_name: safeUser.userName || safeUser.full_name,
           role: userRole,

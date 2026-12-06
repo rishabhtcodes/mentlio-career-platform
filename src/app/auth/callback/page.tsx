@@ -127,7 +127,11 @@ export default function CallbackPage() {
       ? localStorage.getItem("isOnboardingDone")
       : null;
 
-  if (onboardingStatus === "false" || isNewUser || user?.is_verified !== true) {
+  if (
+    onboardingStatus === "false" ||
+    isNewUser ||
+    user?.is_verified !== true
+  ) {
     return (
       <div className="w-full h-screen relative bg-white overflow-hidden">
         <div
@@ -162,4 +166,13 @@ export default function CallbackPage() {
       </div>
     );
   }
+
+  return (
+    <div className="flex flex-col items-center justify-center h-screen">
+      <div className="flex items-center text-2xl font-raleway font-medium tracking-wide">
+        <LuLoader className="animate-spin inline mr-4" />
+        <p>Redirecting to your dashboard...</p>
+      </div>
+    </div>
+  );
 }

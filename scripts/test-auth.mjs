@@ -41,17 +41,50 @@ async function runTests() {
   });
   assert(res2.status === 400, "Rejects malformed email address with status 400");
 
-  // TEST 3: Successful registration
+  // TEST 2b: Registration rejects subtle invalid emails
+  console.log("\nTest 2b: Registration rejects additional malformed email formats");
+  for (const badEmail of ["user@nodot", "user name@example.com", "user@domain..com"]) {
+    const resBadEmail = await fetch(`${BASE_URL}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: badEmail, password: testPassword, fullName: "Test Student" }),
+    });
+    assert(resBadEmail.status === 400, `Rejects invalid email '${badEmail}' with status 400`);
+  }
+
+  // TEST 2c: Registration rejects invalid mobile numbers
+  console.log("\nTest 2c: Registration rejects invalid mobile numbers");
+  for (const badPhone of ["aaaaaaa", "1234567", "9999999999", "+91 1234567890"]) {
+    const resBadPhone = await fetch(`${BASE_URL}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: `badphone_${timestamp}@mentlio.local`,
+        password: testPassword,
+        fullName: "Test Student",
+        phone: badPhone,
+      }),
+    });
+    assert(resBadPhone.status === 400, `Rejects invalid phone '${badPhone}' with status 400`);
+  }
+
+  // TEST 3: Successful registration with valid mobile normalization
   console.log("\nTest 3: Valid user registration");
   const res3 = await fetch(`${BASE_URL}/api/auth/signup`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: testEmail, password: testPassword, fullName: "Test Student" }),
+    body: JSON.stringify({
+      email: testEmail,
+      password: testPassword,
+      fullName: "Test Student",
+      phone: "+91 98765 43210",
+    }),
   });
   const data3 = await res3.json();
   const cookieHeader = res3.headers.get("set-cookie") || "";
   assert(res3.status === 200, "Successfully creates user with status 200");
   assert(data3.user && data3.user.email === testEmail, "Returns created user profile");
+  assert(data3.user && data3.user.app_metadata?.provider === "email", "Marks app_metadata.provider as email on signup");
   assert(data3.session && data3.session.access_token, "Returns active session with access token");
   assert(cookieHeader.includes("mentlio_session"), "Sets secure HTTP-only mentlio_session cookie");
 
@@ -109,6 +142,32 @@ async function runTests() {
   const data8 = await res8.json();
   assert(res8.status === 200, "Retrieves active session with status 200");
   assert(data8.user && data8.user.email === testEmail, "Session correctly identifies the authenticated user");
+  assert(data8.user && data8.user.app_metadata?.provider === "email", "Session preserves app_metadata.provider === 'email'");
+  assert(data8.user && data8.user.userPhone === "+91 9876543210", "Session returns normalized mobile number");
+
+  // TEST 8b: Profile update validates mobile numbers and preserves email integrity
+  console.log("\nTest 8b: Profile update mobile validation");
+  const resBadPatch = await fetch(`${BASE_URL}/api/data/users?id=eq.${data8.user.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: `mentlio_session=${sessionToken}` },
+    body: JSON.stringify({ userPhone: "abc12345" }),
+  });
+  assert(resBadPatch.status === 400, "Rejects invalid userPhone update with status 400");
+
+  const resGoodPatch = await fetch(`${BASE_URL}/api/data/users?id=eq.${data8.user.id}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: `mentlio_session=${sessionToken}`,
+      Prefer: "return=representation",
+    },
+    body: JSON.stringify({ userPhone: "9876501234", userEmail: "spoofed@example.com" }),
+  });
+  const patchedRows = await resGoodPatch.json();
+  const patchedUser = Array.isArray(patchedRows) ? patchedRows[0] : patchedRows;
+  assert(resGoodPatch.status === 200, "Accepts valid 10-digit mobile number update with status 200");
+  assert(patchedUser?.userPhone === "+91 9876501234", "Normalizes updated userPhone to +91 9876501234");
+  assert(patchedUser?.userEmail === testEmail, "Prevents userEmail tampering via profile PATCH");
 
   // TEST 9: Tampered session token rejection
   console.log("\nTest 9: Security: Tampered session token rejection");

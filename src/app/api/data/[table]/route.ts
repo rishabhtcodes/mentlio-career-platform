@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth/session";
 import { getTable, mutateTable, isKnownTable, DatabaseSchema } from "@/lib/auth/db";
+import { validateMobileNumber } from "@/lib/validation/contact";
 
 // Tables that may be read without a session (public directory data).
 const PUBLIC_READ_TABLES = new Set(["mentors", "colleges"]);
@@ -117,39 +118,59 @@ function bodyClaimsOwnRow(item: Record<string, any>, session: { userId: string; 
   });
 }
 
-// --- Minimal PostgREST-style filter support (eq/neq/gt/gte/lt/lte + or/and groups) ---
+// --- Minimal PostgREST-style filter support (eq/neq/gt/gte/lt/lte/in/is/like/ilike/ov + not + or/and groups) ---
+
+function wildcardToRegex(pattern: string, flags: string): RegExp {
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".");
+  return new RegExp(`^${escaped}$`, flags);
+}
 
 function matchCondition(row: Record<string, any>, cond: string): boolean {
-  const m = cond.match(/^([A-Za-z_][\w]*)\.(eq|neq|gt|gte|lt|lte|in|is)\.(.+)$/);
+  const m = cond.match(/^([A-Za-z_][\w]*)\.(?:(not)\.)?(eq|neq|gt|gte|lt|lte|in|is|like|ilike|ov)\.(.+)$/);
   if (!m) return false;
-  const [, field, op, rawVal] = m;
+  const [, field, negate, op, rawVal] = m;
   const cell = row[field];
 
-  if (op === "in") {
-    const inner = rawVal.replace(/^\(/, "").replace(/\)$/, "");
-    const list = splitTopLevel(inner, ",").map((v) => v.trim().replace(/^"(.*)"$/, "$1"));
-    return list.some((v) => String(cell ?? "") === v);
-  }
-  if (op === "is") {
-    if (rawVal === "null") return cell === null || cell === undefined;
-    if (rawVal === "true") return cell === true;
-    if (rawVal === "false") return cell === false;
-    return false;
-  }
-  const cellStr = cell === undefined || cell === null ? "" : String(cell);
-  const valStr = String(rawVal);
-  const cellNum = Number(cell);
-  const valNum = Number(valStr);
-  const numeric = !Number.isNaN(cellNum) && !Number.isNaN(valNum) && valStr.trim() !== "";
-  switch (op) {
-    case "eq": return cellStr === valStr;
-    case "neq": return cellStr !== valStr;
-    case "gt": return numeric ? cellNum > valNum : cellStr > valStr;
-    case "gte": return numeric ? cellNum >= valNum : cellStr >= valStr;
-    case "lt": return numeric ? cellNum < valNum : cellStr < valStr;
-    case "lte": return numeric ? cellNum <= valNum : cellStr <= valStr;
-    default: return false;
-  }
+  const evalOp = (): boolean => {
+    if (op === "in") {
+      const inner = rawVal.replace(/^\(/, "").replace(/\)$/, "");
+      const list = splitTopLevel(inner, ",").map((v) => v.trim().replace(/^"(.*)"$/, "$1"));
+      return list.some((v) => String(cell ?? "") === v);
+    }
+    if (op === "is") {
+      if (rawVal === "null") return cell === null || cell === undefined;
+      if (rawVal === "true") return cell === true;
+      if (rawVal === "false") return cell === false;
+      return false;
+    }
+    if (op === "like" || op === "ilike") {
+      if (cell === null || cell === undefined) return false;
+      return wildcardToRegex(rawVal, op === "ilike" ? "i" : "").test(String(cell));
+    }
+    if (op === "ov") {
+      const inner = rawVal.replace(/^\{/, "").replace(/\}$/, "");
+      const targets = splitTopLevel(inner, ",").map((v) => v.trim().replace(/^"(.*)"$/, "$1").toLowerCase());
+      const cellArr = Array.isArray(cell) ? cell.map((v) => String(v).toLowerCase()) : [String(cell ?? "").toLowerCase()];
+      return targets.some((t) => cellArr.some((c) => c === t || c.includes(t)));
+    }
+    const cellStr = cell === undefined || cell === null ? "" : String(cell);
+    const valStr = String(rawVal);
+    const cellNum = Number(cell);
+    const valNum = Number(valStr);
+    const numeric = !Number.isNaN(cellNum) && !Number.isNaN(valNum) && valStr.trim() !== "";
+    switch (op) {
+      case "eq": return cellStr === valStr;
+      case "neq": return cellStr !== valStr;
+      case "gt": return numeric ? cellNum > valNum : cellStr > valStr;
+      case "gte": return numeric ? cellNum >= valNum : cellStr >= valStr;
+      case "lt": return numeric ? cellNum < valNum : cellStr < valStr;
+      case "lte": return numeric ? cellNum <= valNum : cellStr <= valStr;
+      default: return false;
+    }
+  };
+
+  const matched = evalOp();
+  return negate === "not" ? !matched : matched;
 }
 
 function splitTopLevel(input: string, sep: string): string[] {
@@ -213,6 +234,7 @@ const NON_FILTER_PARAMS = new Set([
   "order",
   "ascending",
   "limit",
+  "offset",
   "single",
   "or",
   "and",
@@ -229,7 +251,7 @@ function filterParams(url: URL): Array<[string, string]> {
 /** AND-composed PostgREST filter for a single row (params + `or=`/`and=` groups). */
 function rowMatchesFilters(row: Record<string, any>, url: URL): boolean {
   for (const [key, val] of filterParams(url)) {
-    if (/^(eq|neq|gt|gte|lt|lte|in|is)\./.test(val)) {
+    if (/^(?:not\.)?(eq|neq|gt|gte|lt|lte|in|is|like|ilike|ov)\./.test(val)) {
       if (!matchCondition(row, `${key}.${val}`)) return false;
     } else if (String(row[key] ?? "") !== String(val)) {
       return false;
@@ -260,10 +282,14 @@ function applyFilters(rows: Array<Record<string, any>>, url: URL) {
       return 0;
     });
   }
-  const limit = url.searchParams.get("limit");
-  if (limit) {
-    const n = parseInt(limit, 10);
-    if (!Number.isNaN(n)) out = out.slice(0, n);
+  const offsetRaw = url.searchParams.get("offset");
+  const offset = offsetRaw ? Math.max(0, parseInt(offsetRaw, 10) || 0) : 0;
+  const limitRaw = url.searchParams.get("limit");
+  if (limitRaw) {
+    const n = parseInt(limitRaw, 10);
+    if (!Number.isNaN(n)) out = out.slice(offset, offset + n);
+  } else if (offset > 0) {
+    out = out.slice(offset);
   }
   return out;
 }
@@ -449,6 +475,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ ta
 
     const url = new URL(req.url);
     const body = stripProtectedFields(await req.json());
+
+    // Prevent drifting account login email via generic PATCH and validate phone updates
+    if (tableName === "users" || tableName === "mentors") {
+      delete body.userEmail;
+      delete body.email;
+      const phoneKey = tableName === "users" ? "userPhone" : "phone";
+      if (phoneKey in body && body[phoneKey] !== null && body[phoneKey] !== undefined && String(body[phoneKey]).trim() !== "") {
+        const phoneCheck = validateMobileNumber(body[phoneKey]);
+        if (!phoneCheck.valid) {
+          return NextResponse.json({ error: phoneCheck.error }, { status: 400 });
+        }
+        body[phoneKey] = phoneCheck.normalized;
+      }
+    }
 
     const matches = buildTargetMatcher(url);
     if (!matches) {

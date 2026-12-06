@@ -105,7 +105,6 @@ const MentorCallback = () => {
             </h1>
           </div>
         </div>
-        {/* <Button onClick={signOut}>Sign out</Button> */}
         <div
           className="absolute inset-0 z-0"
           style={{
@@ -116,16 +115,18 @@ const MentorCallback = () => {
         <div className="flex items-center justify-center h-full z-50 relative">
           <MentorOnboarding />
         </div>
-
-        {/* just for testing */}
-        {/* <div className="absolute bottom-5 right-0 z-50">
-          <Button onClick={signOut} className="cursor-pointer">
-            Sign out
-          </Button>
-        </div> */}
       </div>
     );
   }
+
+  return (
+    <div className="flex flex-col items-center justify-center h-screen">
+      <div className="flex items-center text-2xl font-raleway font-medium tracking-wide">
+        <LuLoader className="animate-spin inline mr-4" />
+        <p>Redirecting to Mentor Dashboard...</p>
+      </div>
+    </div>
+  );
 };
 
 export default MentorCallback;

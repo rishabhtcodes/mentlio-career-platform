@@ -174,7 +174,7 @@ const Bookings = () => {
               <div key={s.id} className="p-4 bg-white rounded-lg shadow-sm">
                 <div className="flex items-center gap-3">
                   <Image
-                    src={s.mentorAvatar || `/default-avatar.png`}
+                    src={s.mentorAvatar || "/user.png"}
                     alt={s.mentorName}
                     width={100}
                     height={100}

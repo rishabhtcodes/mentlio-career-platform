@@ -4,23 +4,23 @@ import { createClient } from "@/lib/supabase/client";
 import { useUserData } from "@/context/UserDataProvider";
 
 export default function GetUserLocation() {
-    const {user} = useUserData();
-    console.log("user id ", user?.id)
+  const { user } = useUserData();
+
   useEffect(() => {
+    if (!user?.id) return;
+
     if ("geolocation" in navigator) {
       navigator.geolocation.getCurrentPosition(
         async (position) => {
           const lat = position.coords.latitude;
           const lon = position.coords.longitude;
 
-          console.log("User coordinates:", lat, lon);
-
           // Save in Supabase
           const supabase = createClient();
           const { error } = await supabase
             .from("users")
             .update({ latitude: lat, longitude: lon })
-            .eq("id", user?.id); 
+            .eq("id", user.id);
 
           if (error) console.error(error);
         },
@@ -31,7 +31,7 @@ export default function GetUserLocation() {
     } else {
       console.warn("Geolocation not supported by this browser");
     }
-  }, []);
+  }, [user?.id]);
 
   return null;
 }

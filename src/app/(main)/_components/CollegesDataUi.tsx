@@ -156,7 +156,7 @@ export default function CollegesList() {
 
   const handleSearch = () => {
     setPage(1);
-    loadMoreColleges(1, true, searchQuery);
+    loadMoreColleges(1, true, searchQuery, collegeType || undefined);
   };
 
   const handleCollegeTypeChange = (type: string) => {
@@ -192,6 +192,12 @@ export default function CollegesList() {
                 className="font-inter text-sm bg-transparent border-none shadow-none focus:outline-none focus:ring-0 focus-visible:border-0 focus-visible:ring-0 focus-visible:ring-offset-0"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleSearch();
+                  }
+                }}
               />
 
               <Search
@@ -221,7 +227,7 @@ export default function CollegesList() {
               <PopoverContent className="w-48">
                 <div className="flex flex-col gap-2 font-inter">
                   <Button
-                    variant={collegeType === "Private" ? "default" : "outline"}
+                    variant={collegeType === "private" ? "default" : "outline"}
                     className="cursor-pointer border-none shadow-none"
                     onClick={() => handleCollegeTypeChange("private")}
                   >
@@ -231,7 +237,7 @@ export default function CollegesList() {
                   <Button
                     className="cursor-pointer border-none shadow-none"
                     variant={
-                      collegeType === "Government" ? "default" : "outline"
+                      collegeType === "government" ? "default" : "outline"
                     }
                     onClick={() => handleCollegeTypeChange("government")}
                   >

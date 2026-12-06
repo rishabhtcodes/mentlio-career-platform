@@ -6,97 +6,138 @@ import { MarqueeDemo } from "./_components/MarqueeLogin";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { useRef, useState } from "react";
-import { LuChevronRight, LuInfo, LuLoader } from "react-icons/lu";
+import { useEffect, useState } from "react";
+import { LuChevronRight, LuEye, LuEyeOff, LuInfo, LuLoader } from "react-icons/lu";
 import { AnimatedGradientTextDemo } from "./_components/GerdaientText";
-// import Silk from "@/components/Silk/Silk";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
-import HCaptcha from "@hcaptcha/react-hcaptcha";
 import Link from "next/link";
+import { validateEmail } from "@/lib/validation/contact";
 
 export default function AuthPage() {
-  const captchaRef = useRef<HCaptcha>(null);
   const router = useRouter();
-  const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [oauthLoading, setOauthLoading] = useState<string | null>(null);
   const [error, setError] = useState<string>("");
+  const [showPassword, setShowPassword] = useState<boolean>(false);
 
+  const [fullName, setFullName] = useState<string>("");
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   // signup - create account, signin - login
   const [isSignup, setIsSignup] = useState<boolean>(false);
   const supabase = createClient();
 
-  const handleLogin = async (provider: "google" | "discord" | "slack_oidc") => {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider,
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
-        queryParams: {
-          role: "user",
-        },
-      },
-    });
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const errParam = params.get("error");
+    if (errParam) {
+      setError(errParam);
+    }
+  }, []);
 
-    if (error) {
-      console.error("Login error:", error.message);
-      toast.error(error.message);
+  const handleLogin = async (provider: "google" | "discord" | "slack_oidc") => {
+    setError("");
+    setOauthLoading(provider);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback`,
+          queryParams: {
+            role: "user",
+          },
+        },
+      });
+
+      if (error) {
+        console.error("Login error:", error.message);
+        setError(error.message);
+        toast.error(error.message);
+      }
+    } finally {
+      setOauthLoading(null);
     }
   };
 
-  async function HandleAuth() {
-    setLoading(true);
+  async function HandleAuth(e?: React.FormEvent) {
+    if (e) e.preventDefault();
     setError("");
+
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error);
+      return;
+    }
+
+    if (isSignup) {
+      const trimmedName = fullName.trim();
+      if (trimmedName.length < 2) {
+        setError("Please enter your full name (at least 2 characters).");
+        return;
+      }
+      if (password.length < 6) {
+        setError("Password must be at least 6 characters long.");
+        return;
+      }
+    } else if (!password) {
+      setError("Please enter your password.");
+      return;
+    }
+
+    setLoading(true);
     try {
       if (isSignup) {
-        // signup functionality
         const { data, error } = await supabase.auth.signUp({
-          email,
+          email: emailCheck.normalized,
           password,
           options: {
             emailRedirectTo: `${window.location.origin}/email-verified`,
-            // captchaToken: token || undefined,
-            data: { role: "user" },
+            data: { role: "user", full_name: fullName.trim() },
           },
         });
 
         if (error) throw error;
-        // for email verification
         if (data.user && !data.session) {
           setError("Please check your email for verification link");
           return;
         }
         if (data.session) {
+          toast.success("Account created! Completing your setup...");
           router.push("/auth/callback");
         }
       } else {
-        // login functionality
         const { data, error } = await supabase.auth.signInWithPassword({
-          email,
+          email: emailCheck.normalized,
           password,
-          options: {
-            // captchaToken: token || undefined,
-          },
         });
 
         if (error) throw error;
         if (data.session) {
-          router.push("/auth/callback");
+          const resolvedRole =
+            (data.user as any)?.role || data.user?.user_metadata?.role;
+          if (resolvedRole === "mentor") {
+            toast.info("Mentor account detected — opening Mentor Portal.");
+            router.push("/auth-mentor/callback");
+          } else {
+            router.push("/auth/callback");
+          }
         }
       }
     } catch (err: any) {
-      setError(err.error_description || err.message);
+      setError(err.error_description || err.message || "Authentication failed.");
     } finally {
       setLoading(false);
     }
   }
+
   return (
     <section>
-      <main className="flex lg:flex-row gap-10">
+      <main className="flex min-h-screen lg:flex-row gap-10">
         {/* LEFT SIDE */}
-        <div className="flex-1">
+        <div className="flex-1 py-8 px-4">
           <div className="w-full h-full flex flex-col items-center justify-center">
             <div className="flex items-center mb-10 cursor-pointer">
               <Link href="/web">
@@ -105,7 +146,6 @@ export default function AuthPage() {
                   alt="logo"
                   width={80}
                   height={80}
-                  className=""
                 />
               </Link>
 
@@ -120,6 +160,8 @@ export default function AuthPage() {
             </div>
             <div className="flex flex-col gap-3">
               <Button
+                type="button"
+                disabled={!!oauthLoading || loading}
                 className="font-inter text-sm tracking-wide bg-blue-50 text-black rounded border shadow-sm hover:bg-blue-100 hover:scale-105 hover:border-blue-400 cursor-pointer w-[280px] py-5"
                 onClick={() => handleLogin("google")}
               >
@@ -130,37 +172,40 @@ export default function AuthPage() {
                   height={25}
                   className="mr-5"
                 />{" "}
-                continue with Google
+                {oauthLoading === "google" ? "Connecting..." : "continue with Google"}
               </Button>
               <Button
-                className="font-inter text-sm tracking-wide bg-blue-50 text-black rounded border shadow-sm  hover:bg-blue-100 hover:scale-105 hover:border-blue-400 cursor-pointer  w-[280px] py-5"
+                type="button"
+                disabled={!!oauthLoading || loading}
+                className="font-inter text-sm tracking-wide bg-blue-50 text-black rounded border shadow-sm hover:bg-blue-100 hover:scale-105 hover:border-blue-400 cursor-pointer w-[280px] py-5"
                 onClick={() => handleLogin("discord")}
               >
                 <Image
                   src="/discord.png"
-                  alt="Google"
+                  alt="Discord"
                   width={25}
                   height={25}
                   className="mr-5"
                 />{" "}
-                continue with Discord
+                {oauthLoading === "discord" ? "Connecting..." : "continue with Discord"}
               </Button>
               <Button
-                className="font-inter text-sm tracking-wide bg-blue-50 text-black rounded border shadow-sm  hover:bg-blue-100 hover:scale-105 hover:border-blue-400 cursor-pointer  w-[280px] py-5"
+                type="button"
+                disabled={!!oauthLoading || loading}
+                className="font-inter text-sm tracking-wide bg-blue-50 text-black rounded border shadow-sm hover:bg-blue-100 hover:scale-105 hover:border-blue-400 cursor-pointer w-[280px] py-5"
                 onClick={() => handleLogin("slack_oidc")}
               >
                 <Image
                   src="/slack.png"
-                  alt="Google"
+                  alt="Slack"
                   width={25}
                   height={25}
                   className="mr-5"
                 />{" "}
-                continue with Slack
+                {oauthLoading === "slack_oidc" ? "Connecting..." : "continue with Slack"}
               </Button>
             </div>
-            {/* ---- */}
-            {/* ---- */}
+
             <div className="flex items-center my-4">
               <hr className="w-[60px] border-border" />
               <p className="text-center px-3 text-xs font-inter text-muted-foreground uppercase tracking-wider">
@@ -169,32 +214,90 @@ export default function AuthPage() {
               <hr className="w-[60px] border-border" />
             </div>
 
-            <div className="flex flex-col gap-4 w-full max-w-[320px] mx-auto">
+            <form
+              onSubmit={HandleAuth}
+              noValidate
+              className="flex flex-col gap-4 w-full max-w-[320px] mx-auto"
+            >
+              {isSignup && (
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="auth-fullname" className="font-inter text-xs text-muted-foreground">
+                    Full Name
+                  </Label>
+                  <Input
+                    id="auth-fullname"
+                    placeholder="Enter your full name"
+                    type="text"
+                    autoComplete="name"
+                    value={fullName}
+                    onChange={(e) => {
+                      setFullName(e.target.value);
+                      if (error) setError("");
+                    }}
+                    className="w-full rounded border px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+
               <div className="flex flex-col gap-1.5">
-                <Label className="font-inter text-xs text-muted-foreground">Email</Label>
+                <Label htmlFor="auth-email" className="font-inter text-xs text-muted-foreground">
+                  Email
+                </Label>
                 <Input
+                  id="auth-email"
                   placeholder="Enter your email"
                   type="email"
+                  autoComplete="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError("");
+                  }}
                   className="w-full rounded border px-3 py-2 text-sm"
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label className="font-inter text-xs text-muted-foreground">Password</Label>
-                <Input
-                  placeholder="Enter your password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded border px-3 py-2 text-sm"
-                />
+                <Label htmlFor="auth-password" className="font-inter text-xs text-muted-foreground">
+                  Password
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="auth-password"
+                    placeholder={isSignup ? "Create a password (min. 6 chars)" : "Enter your password"}
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={isSignup ? "new-password" : "current-password"}
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (error) setError("");
+                    }}
+                    className="w-full rounded border px-3 py-2 pr-10 text-sm"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    {showPassword ? <LuEyeOff size={16} /> : <LuEye size={16} />}
+                  </button>
+                </div>
               </div>
 
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-inter text-red-700 flex items-start gap-2"
+                >
+                  <LuInfo className="shrink-0 mt-0.5" size={14} />
+                  <span>{error}</span>
+                </div>
+              )}
+
               <Button
+                type="submit"
                 className="rounded border font-sora cursor-pointer bg-black text-white hover:bg-neutral-800 w-full py-2.5 mt-1"
                 disabled={loading}
-                onClick={HandleAuth}
               >
                 {loading ? (
                   <>
@@ -211,34 +314,32 @@ export default function AuthPage() {
 
               <p className="font-inter text-xs font-light text-center">
                 {isSignup ? "Already have an account?" : "Don't have an account?"}{" "}
-                <span
+                <button
+                  type="button"
                   className="font-medium text-blue-500 cursor-pointer hover:underline"
-                  onClick={() => setIsSignup(!isSignup)}
+                  onClick={() => {
+                    setIsSignup(!isSignup);
+                    setError("");
+                  }}
                 >
                   {isSignup ? "Sign In" : "Sign Up"}
-                </span>
+                </button>
               </p>
 
-              <p
-                onClick={() => router.push("/auth-mentor")}
-                className="text-xs font-medium pt-2 pb-6 text-center text-muted-foreground"
-              >
+              <p className="text-xs font-medium pt-2 pb-6 text-center text-muted-foreground">
                 Are you a Mentor?{" "}
-                <span className="text-blue-500 cursor-pointer hover:underline">
+                <Link
+                  href="/auth-mentor"
+                  className="text-blue-500 cursor-pointer hover:underline"
+                >
                   Click here!
-                </span>
+                </Link>
               </p>
-            </div>
-
-            {error && (
-              <p className="font-raleway text-sm text-muted-foreground text-center mt-10">
-                <LuInfo className="mr-2 inline" /> {error}
-              </p>
-            )}
+            </form>
           </div>
         </div>
         {/* RIGHT SIDE */}
-        <div className="h-screen w-[55%] bg-blue-700 relative">
+        <div className="hidden lg:block h-screen w-[55%] bg-blue-700 relative">
           <div
             className="absolute inset-0 z-0"
             style={{

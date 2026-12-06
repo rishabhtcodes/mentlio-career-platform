@@ -35,6 +35,7 @@ import Image from "next/image";
 import { useUserData } from "@/context/UserDataProvider";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { validateEmail, validateMobileNumber } from "@/lib/validation/contact";
 
 type Profession =
   | "12th Student"
@@ -88,16 +89,39 @@ type FormData = {
   profession?: Profession;
   // Step 3
   focus?: string;
+  // Step 4
+  referralSource?: string;
   // Step 5
   invites: string[];
 };
+
+function isValidDob(dob: string): { valid: boolean; error?: string } {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) {
+    return { valid: false, error: "Please select your date of birth." };
+  }
+  const parsed = new Date(`${dob}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) {
+    return { valid: false, error: "Please enter a valid date of birth." };
+  }
+  const year = parsed.getUTCFullYear();
+  const now = new Date();
+  if (year < 1920 || parsed > now) {
+    return { valid: false, error: "Date of birth cannot be in the future." };
+  }
+  const minAgeDate = new Date(now.getUTCFullYear() - 10, now.getUTCMonth(), now.getUTCDate());
+  if (parsed > minAgeDate) {
+    return { valid: false, error: "You must be at least 10 years old to register." };
+  }
+  return { valid: true };
+}
 
 export function OnboardingCard() {
   const [step, setStep] = useState<number>(1);
   const [busy, setBusy] = useState<boolean>(false);
   const [emailInput, setEmailInput] = useState<string>("");
   const [referralLink, setReferralLink] = useState<string>("");
-  const { user } = useUserData();
+  const [touchedStep1, setTouchedStep1] = useState<boolean>(false);
+  const { user, ensureUserInDB } = useUserData();
 
   const supabase = createClient();
   const router = useRouter();
@@ -118,24 +142,42 @@ export function OnboardingCard() {
     institution: "",
     profession: undefined,
     focus: undefined,
+    referralSource: "",
     invites: [],
     // calendarConnected: false,
   });
 
+  useEffect(() => {
+    if (user?.userName && !data.name) {
+      setData((prev) => ({ ...prev, name: prev.name || user.userName }));
+    }
+  }, [user?.userName]);
+
   const focusOptions = useMemo(() => {
     return data.profession ? FOCUS_BY_PROFESSION[data.profession] : [];
   }, [data.profession]);
+
+  const step1Errors = useMemo(() => {
+    const errors: { name?: string; dob?: string; phone?: string; institution?: string } = {};
+    if (isEmailProvider && (data.name || "").trim().length < 2) {
+      errors.name = "Please enter your full name (at least 2 characters).";
+    }
+    const dobCheck = isValidDob(data.dob);
+    if (!dobCheck.valid) errors.dob = dobCheck.error;
+    const phoneCheck = validateMobileNumber(data.phone);
+    if (!phoneCheck.valid) errors.phone = phoneCheck.error;
+    if (data.institution.trim().length < 3) {
+      errors.institution = "Please enter your school or college name (at least 3 characters).";
+    }
+    return errors;
+  }, [data.dob, data.institution, data.name, data.phone, isEmailProvider]);
 
   // Validation per step
   const canProceed = useMemo(() => {
     if (busy) return false;
     switch (step) {
       case 1:
-        return (
-          /^\d{4}-\d{2}-\d{2}$/.test(data.dob) &&
-          /^[0-9()+\-\s]{7,}$/.test(data.phone.trim()) &&
-          data.institution.trim().length >= 5
-        );
+        return Object.keys(step1Errors).length === 0;
       case 2:
         return !!data.profession;
       case 3:
@@ -147,9 +189,16 @@ export function OnboardingCard() {
       default:
         return false;
     }
-  }, [busy, step, data]);
+  }, [busy, step, step1Errors, data.profession, data.focus]);
 
   function nextStep() {
+    if (step === 1 && !canProceed) {
+      setTouchedStep1(true);
+      const firstErr =
+        step1Errors.name || step1Errors.dob || step1Errors.phone || step1Errors.institution;
+      if (firstErr) toast.error(firstErr);
+      return;
+    }
     if (step < 5 && canProceed) setStep((s) => s + 1);
   }
   function prevStep() {
@@ -157,21 +206,20 @@ export function OnboardingCard() {
   }
 
   function addInviteFromInput() {
-    const v = emailInput.trim();
-    if (!v) return;
-    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
-    if (!isEmail) {
-      toast("Invalid Email ", {
+    const emailCheck = validateEmail(emailInput);
+    if (!emailInput.trim()) return;
+    if (!emailCheck.valid) {
+      toast.error("Invalid Email", {
         description: (
           <span className="text-gray-600 font-inter">
-            Please enter a valid email
+            {emailCheck.error}
           </span>
         ),
       });
       return;
     }
 
-    const normalised = v.toLowerCase();
+    const normalised = emailCheck.normalized;
     if (data.invites.includes(normalised)) {
       setEmailInput("");
       return;
@@ -258,10 +306,19 @@ export function OnboardingCard() {
   async function finish() {
     if (!user) return;
 
+    const phoneCheck = validateMobileNumber(data.phone);
+    if (!phoneCheck.valid) {
+      setStep(1);
+      setTouchedStep1(true);
+      toast.error(phoneCheck.error);
+      return;
+    }
+
     setLoading(true);
     try {
       const updatePayload: any = {
-        userPhone: data.phone,
+        userPhone: phoneCheck.normalized,
+        dob: data.dob,
         institutionName: data.institution
           ? data.institution.trim().toLowerCase()
           : null,
@@ -270,6 +327,10 @@ export function OnboardingCard() {
         current_status: data.profession?.toLocaleLowerCase() || null,
         is_verified: true,
       };
+
+      if (data.referralSource && data.referralSource.trim() !== "") {
+        updatePayload.referralSource = data.referralSource.trim();
+      }
 
       if (data.invites.length > 0) {
         updatePayload.invites = data.invites;
@@ -302,6 +363,7 @@ export function OnboardingCard() {
       localStorage.setItem("isOnboardingDone", "true");
       localStorage.removeItem("emailProvider");
 
+      await ensureUserInDB();
       router.push("/home");
     } catch (err) {
       console.error("❌ Unexpected error:", err);
@@ -347,9 +409,15 @@ export function OnboardingCard() {
                     id="name"
                     placeholder="e.g., John Doe"
                     value={data.name}
-                    onChange={(e) => setData({ ...data, name: e.target.value })}
+                    onChange={(e) => {
+                      setTouchedStep1(true);
+                      setData({ ...data, name: e.target.value });
+                    }}
                     className="font-raleway bg-blue-50"
                   />
+                  {touchedStep1 && step1Errors.name && (
+                    <p className="text-xs text-red-600 font-inter">{step1Errors.name}</p>
+                  )}
                 </div>
               )}
 
@@ -364,9 +432,16 @@ export function OnboardingCard() {
                   id="dob"
                   type="date"
                   value={data.dob}
-                  onChange={(e) => setData({ ...data, dob: e.target.value })}
+                  max={new Date().toISOString().split("T")[0]}
+                  onChange={(e) => {
+                    setTouchedStep1(true);
+                    setData({ ...data, dob: e.target.value });
+                  }}
                   className="font-raleway bg-blue-50 border-blue-200"
                 />
+                {touchedStep1 && step1Errors.dob && (
+                  <p className="text-xs text-red-600 font-inter">{step1Errors.dob}</p>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -374,16 +449,27 @@ export function OnboardingCard() {
                   htmlFor="phone"
                   className="text-base font-raleway font-semibold"
                 >
-                  Phone number
+                  Mobile number
                 </Label>
                 <Input
                   id="phone"
                   type="tel"
-                  placeholder="+91 90005 xxxxx"
+                  inputMode="tel"
+                  placeholder="+91 98765 43210"
                   value={data.phone}
-                  onChange={(e) => setData({ ...data, phone: e.target.value })}
-                  className="font-inter  bg-blue-50 border-blue-200"
+                  onChange={(e) => {
+                    setTouchedStep1(true);
+                    setData({ ...data, phone: e.target.value });
+                  }}
+                  className="font-inter bg-blue-50 border-blue-200"
                 />
+                {touchedStep1 && step1Errors.phone ? (
+                  <p className="text-xs text-red-600 font-inter">{step1Errors.phone}</p>
+                ) : (
+                  <p className="text-xs text-muted-foreground font-inter">
+                    Enter 10-digit mobile number or +country code
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -397,11 +483,15 @@ export function OnboardingCard() {
                   id="institution"
                   placeholder="e.g., Delhi Public School"
                   value={data.institution}
-                  onChange={(e) =>
-                    setData({ ...data, institution: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setTouchedStep1(true);
+                    setData({ ...data, institution: e.target.value });
+                  }}
                   className=" bg-blue-50 border-blue-200 font-inter"
                 />
+                {touchedStep1 && step1Errors.institution && (
+                  <p className="text-xs text-red-600 font-inter">{step1Errors.institution}</p>
+                )}
               </div>
             </div>
             <p className="text-sm -mt-3 font-inter text-muted-foreground">
@@ -511,7 +601,11 @@ export function OnboardingCard() {
               <div className="mt-8 flex items-center gap-3">
                 <Input
                   type="text"
-                  placeholder="Eg: blogs..."
+                  placeholder="Eg: blogs, friend, college..."
+                  value={data.referralSource || ""}
+                  onChange={(e) =>
+                    setData({ ...data, referralSource: e.target.value })
+                  }
                   className="w-[70%] mx-auto font-inter"
                 />
               </div>
@@ -627,7 +721,7 @@ export function OnboardingCard() {
           {step < 5 ? (
             <Button
               onClick={nextStep}
-              disabled={!canProceed}
+              disabled={busy || (step !== 1 && !canProceed)}
               className="bg-blue-600 hover:bg-blue-700 cursor-pointer"
             >
               Continue <LuChevronRight className="ml-2" />

@@ -125,8 +125,11 @@ export async function handleOAuthCallback(req: NextRequest, provider: "google" |
   const state = url.searchParams.get("state");
   const errorParam = url.searchParams.get("error");
 
+  const roleFromState = state?.endsWith(".mentor") ? "mentor" : "user";
+  const authBase = roleFromState === "mentor" ? "/auth-mentor" : "/auth";
+
   const fail = (message: string) =>
-    NextResponse.redirect(new URL(`/auth?error=${encodeURIComponent(message)}`, url.origin));
+    NextResponse.redirect(new URL(`${authBase}?error=${encodeURIComponent(message)}`, url.origin));
 
   if (errorParam) return fail(`OAuth provider error: ${errorParam}`);
   if (!code || !state) return fail("Missing OAuth code or state.");
@@ -136,7 +139,7 @@ export async function handleOAuthCallback(req: NextRequest, provider: "google" |
   if (!stateCookie || stateCookie !== state) {
     return fail("OAuth state mismatch. Please try signing in again.");
   }
-  const role = state.endsWith(".mentor") ? "mentor" : "user";
+  const role = roleFromState;
 
   if (!providerConfig(provider)) {
     return fail(`${provider} OAuth is not configured on this server.`);
@@ -168,7 +171,7 @@ export async function handleOAuthCallback(req: NextRequest, provider: "google" |
               current_position: "",
               availability: true,
               rating: 0,
-              avatar: profile.avatar || `/user${Math.ceil(Math.random() * 5)}.png`,
+              avatar: profile.avatar || "/user.png",
               created_at: new Date().toISOString(),
               is_verified: false,
               video_url: null,
@@ -178,7 +181,7 @@ export async function handleOAuthCallback(req: NextRequest, provider: "google" |
               userName: profile.name,
               userEmail: normalizedEmail,
               passwordHash: null,
-              avatar: profile.avatar || `/user${Math.ceil(Math.random() * 5)}.png`,
+              avatar: profile.avatar || "/user.png",
               created_at: new Date().toISOString(),
               totalCredits: 10,
               remainingCredits: 10,
@@ -200,7 +203,8 @@ export async function handleOAuthCallback(req: NextRequest, provider: "google" |
     const token = createSessionToken({ userId: String(account.id), email: normalizedEmail, role });
     await setServerSessionCookie(token);
 
-    const res = NextResponse.redirect(new URL("/auth/callback", url.origin));
+    const callbackTarget = role === "mentor" ? "/auth-mentor/callback" : "/auth/callback";
+    const res = NextResponse.redirect(new URL(callbackTarget, url.origin));
     res.cookies.delete(OAUTH_STATE_COOKIE);
     return res;
   } catch (err: any) {
