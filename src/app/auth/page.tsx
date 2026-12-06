@@ -14,6 +14,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { validateEmail } from "@/lib/validation/contact";
+import { PasswordResetDialog } from "@/components/auth/PasswordResetDialog";
 
 export default function AuthPage() {
   const router = useRouter();
@@ -27,6 +28,7 @@ export default function AuthPage() {
   const [password, setPassword] = useState<string>("");
   // signup - create account, signin - login
   const [isSignup, setIsSignup] = useState<boolean>(false);
+  const [resetOpen, setResetOpen] = useState<boolean>(false);
   const supabase = createClient();
 
   useEffect(() => {
@@ -257,9 +259,20 @@ export default function AuthPage() {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="auth-password" className="font-inter text-xs text-muted-foreground">
-                  Password
-                </Label>
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="auth-password" className="font-inter text-xs text-muted-foreground">
+                    Password
+                  </Label>
+                  {!isSignup && (
+                    <button
+                      type="button"
+                      onClick={() => setResetOpen(true)}
+                      className="text-xs font-inter text-blue-600 hover:underline cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <Input
                     id="auth-password"
@@ -336,6 +349,17 @@ export default function AuthPage() {
                 </Link>
               </p>
             </form>
+            <PasswordResetDialog
+              open={resetOpen}
+              onOpenChange={setResetOpen}
+              defaultEmail={email}
+              role="user"
+              onSuccess={(resetEmail) => {
+                setEmail(resetEmail);
+                setPassword("");
+                setError("");
+              }}
+            />
           </div>
         </div>
         {/* RIGHT SIDE */}

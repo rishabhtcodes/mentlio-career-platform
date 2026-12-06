@@ -159,15 +159,152 @@ async function runTests() {
     headers: {
       "Content-Type": "application/json",
       Cookie: `mentlio_session=${sessionToken}`,
-      Prefer: "return=representation",
     },
     body: JSON.stringify({ userPhone: "9876501234", userEmail: "spoofed@example.com" }),
   });
-  const patchedRows = await resGoodPatch.json();
-  const patchedUser = Array.isArray(patchedRows) ? patchedRows[0] : patchedRows;
   assert(resGoodPatch.status === 200, "Accepts valid 10-digit mobile number update with status 200");
-  assert(patchedUser?.userPhone === "+91 9876501234", "Normalizes updated userPhone to +91 9876501234");
-  assert(patchedUser?.userEmail === testEmail, "Prevents userEmail tampering via profile PATCH");
+
+  const resAfterPatch = await fetch(`${BASE_URL}/api/auth/session`, {
+    headers: { Cookie: `mentlio_session=${sessionToken}` },
+  });
+  const afterPatchData = await resAfterPatch.json();
+  assert(
+    afterPatchData.user?.userPhone === "+91 9876501234",
+    "Normalizes updated userPhone to +91 9876501234"
+  );
+  assert(
+    afterPatchData.user?.userEmail === testEmail,
+    "Prevents userEmail tampering via profile PATCH"
+  );
+
+  // TEST 8c: Mentor own phone is visible to self but redacted from students/anonymous
+  console.log("\nTest 8c: Mentor own phone hydration & peer privacy");
+  const mentorEmail = `mentor_${timestamp}@mentlio.local`;
+  const resMentorSignup = await fetch(`${BASE_URL}/api/auth/signup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: mentorEmail,
+      password: testPassword,
+      fullName: "Test Mentor",
+      phone: "9876512345",
+      role: "mentor",
+    }),
+  });
+  const mentorCookieRaw = resMentorSignup.headers.get("set-cookie") || "";
+  const mentorTokenMatch = mentorCookieRaw.match(/mentlio_session=([^;]+)/);
+  const mentorToken = mentorTokenMatch ? mentorTokenMatch[1] : "";
+  assert(resMentorSignup.status === 200 && mentorToken, "Registers mentor with mobile number");
+
+  const resMentorOwn = await fetch(
+    `${BASE_URL}/api/data/mentors?email=eq.${encodeURIComponent(mentorEmail)}`,
+    { headers: { Cookie: `mentlio_session=${mentorToken}` } }
+  );
+  const mentorOwnRows = await resMentorOwn.json();
+  assert(
+    Array.isArray(mentorOwnRows) && mentorOwnRows[0]?.phone === "+91 9876512345",
+    "Mentor can read own normalized phone from /api/data/mentors"
+  );
+
+  const resMentorAsStudent = await fetch(
+    `${BASE_URL}/api/data/mentors?email=eq.${encodeURIComponent(mentorEmail)}`,
+    { headers: { Cookie: `mentlio_session=${sessionToken}` } }
+  );
+  const mentorStudentRows = await resMentorAsStudent.json();
+  assert(
+    Array.isArray(mentorStudentRows) && !("phone" in (mentorStudentRows[0] || {})),
+    "Redacts mentor phone when queried by a student"
+  );
+
+  const resMentorAnon = await fetch(
+    `${BASE_URL}/api/data/mentors?id=eq.${encodeURIComponent(mentorOwnRows[0]?.id || "")}`
+  );
+  const mentorAnonRows = await resMentorAnon.json();
+  assert(
+    Array.isArray(mentorAnonRows) &&
+      !("phone" in (mentorAnonRows[0] || {})) &&
+      !("email" in (mentorAnonRows[0] || {})),
+    "Redacts mentor phone and email from anonymous directory reads"
+  );
+
+  // TEST 8d: Authenticated password change
+  console.log("\nTest 8d: Authenticated password reset (change mode)");
+  const resChangeAnon = await fetch(`${BASE_URL}/api/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: "change",
+      currentPassword: testPassword,
+      newPassword: "NewSecurePass123!",
+    }),
+  });
+  assert(resChangeAnon.status === 401, "Rejects anonymous password change with 401");
+
+  const resChangeWrong = await fetch(`${BASE_URL}/api/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: `mentlio_session=${sessionToken}` },
+    body: JSON.stringify({
+      mode: "change",
+      currentPassword: "WrongCurrentPassword!",
+      newPassword: "NewSecurePass123!",
+    }),
+  });
+  assert(resChangeWrong.status === 401, "Rejects incorrect current password with 401");
+
+  const changedPassword = "NewSecurePass123!";
+  const resChangeOk = await fetch(`${BASE_URL}/api/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: `mentlio_session=${sessionToken}` },
+    body: JSON.stringify({
+      mode: "change",
+      currentPassword: testPassword,
+      newPassword: changedPassword,
+    }),
+  });
+  assert(resChangeOk.status === 200, "Updates password when current password matches");
+
+  const resOldLogin = await fetch(`${BASE_URL}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: testEmail, password: testPassword }),
+  });
+  assert(resOldLogin.status === 401, "Old password no longer works after password change");
+
+  // TEST 8e: Unauthenticated forgot-password reset
+  console.log("\nTest 8e: Forgot-password reset via email + registered mobile");
+  const resForgotWrongPhone = await fetch(`${BASE_URL}/api/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: "forgot",
+      email: testEmail,
+      phone: "9111111111",
+      newPassword: "ResetSecurePass123!",
+      role: "user",
+    }),
+  });
+  assert(resForgotWrongPhone.status === 401, "Rejects forgot-password when mobile does not match");
+
+  const resetPassword = "ResetSecurePass123!";
+  const resForgotOk = await fetch(`${BASE_URL}/api/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: "forgot",
+      email: testEmail,
+      phone: "9876501234",
+      newPassword: resetPassword,
+      role: "user",
+    }),
+  });
+  assert(resForgotOk.status === 200, "Resets password when email and registered mobile match");
+
+  const resResetLogin = await fetch(`${BASE_URL}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: testEmail, password: resetPassword }),
+  });
+  assert(resResetLogin.status === 200, "Logs in cleanly with newly reset password");
 
   // TEST 9: Tampered session token rejection
   console.log("\nTest 9: Security: Tampered session token rejection");

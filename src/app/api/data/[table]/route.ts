@@ -359,6 +359,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ tabl
     if (PUBLIC_READ_TABLES.has(tableName)) {
       rows = rows.map((r) => {
         const copy = { ...r };
+        if (session && rowOwnedBy(r, session)) {
+          return copy;
+        }
         for (const f of PUBLIC_REDACTED_FIELDS) delete copy[f];
         // Mentor email is the contact shown on the signed-in detail page. Keep
         // it out of anonymous responses so the public directory cannot be

@@ -13,6 +13,7 @@ import React, { useEffect, useState } from "react";
 import { LuCopy } from "react-icons/lu";
 import { toast } from "sonner";
 import { validateMobileNumber } from "@/lib/validation/contact";
+import { ChangePasswordCard } from "@/components/auth/ChangePasswordCard";
 
 const UserProfile = () => {
   const { user, ensureUserInDB } = useUserData();
@@ -374,6 +375,10 @@ const UserProfile = () => {
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="px-6 sm:px-14 pb-10">
+        <ChangePasswordCard />
       </div>
     </div>
   );

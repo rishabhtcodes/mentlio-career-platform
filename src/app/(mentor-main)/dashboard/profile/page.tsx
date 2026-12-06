@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { validateMobileNumber } from "@/lib/validation/contact";
+import { ChangePasswordCard } from "@/components/auth/ChangePasswordCard";
 
 export default function MentorProfilePage() {
   const { mentor, ensureUserInDB } = useUserData();
@@ -216,6 +217,8 @@ export default function MentorProfilePage() {
           </form>
         </CardContent>
       </Card>
+
+      <ChangePasswordCard />
     </div>
   );
 }
