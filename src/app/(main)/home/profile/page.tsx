@@ -12,9 +12,10 @@ import { useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
 import { LuCopy } from "react-icons/lu";
 import { toast } from "sonner";
+import { validateMobileNumber } from "@/lib/validation/contact";
 
 const UserProfile = () => {
-  const { user } = useUserData();
+  const { user, ensureUserInDB } = useUserData();
   const { quizData } = useQuizData();
   const router = useRouter();
   const supabase = createClient();
@@ -45,13 +46,26 @@ const UserProfile = () => {
   const saveProfile = async () => {
     if (!user?.id) return;
     if (form.userName.trim().length < 2) {
-      toast.error("Please enter your name.");
+      toast.error("Please enter your name (at least 2 characters).");
+      return;
+    }
+    const phoneCheck = validateMobileNumber(form.userPhone, { required: false });
+    if (!phoneCheck.valid) {
+      toast.error(phoneCheck.error);
       return;
     }
     setSaving(true);
     try {
-      const { error } = await supabase.from("users").update(form).eq("id", user.id);
+      const payload = {
+        userName: form.userName.trim(),
+        userPhone: phoneCheck.normalized,
+        institutionName: form.institutionName.trim(),
+        current_status: form.current_status.trim(),
+        mainFocus: form.mainFocus.trim(),
+      };
+      const { error } = await supabase.from("users").update(payload).eq("id", user.id);
       if (error) throw error;
+      await ensureUserInDB();
       toast.success("Profile updated.");
       setEditing(false);
       router.refresh();
@@ -101,7 +115,18 @@ const UserProfile = () => {
               <Button
                 className="font-inter cursor-pointer"
                 variant="outline"
-                onClick={() => setEditing(false)}
+                onClick={() => {
+                  if (user) {
+                    setForm({
+                      userName: user.userName || "",
+                      userPhone: user.userPhone || "",
+                      institutionName: user.institutionName || "",
+                      current_status: user.current_status || "",
+                      mainFocus: user.mainFocus || "",
+                    });
+                  }
+                  setEditing(false);
+                }}
                 disabled={saving}
               >
                 Cancel
@@ -144,7 +169,7 @@ const UserProfile = () => {
         </h2>
         <div className="space-y-3 mt-6">
           <div className="flex items-center max-w-[440px] gap-8">
-            <Label className="font-sora text-base" htmlFor="email">
+            <Label className="font-sora text-base" htmlFor="name">
               Name
             </Label>
             <Input
@@ -165,7 +190,7 @@ const UserProfile = () => {
             </Label>
             <Input
               id="email"
-              type="text"
+              type="email"
               value={user?.userEmail || ""}
               readOnly
               className="bg-white w-full font-raleway"
@@ -174,13 +199,15 @@ const UserProfile = () => {
           <div className="flex items-center max-w-[440px] gap-8">
             <Label
               className="font-sora text-base whitespace-nowrap"
-              htmlFor="email"
+              htmlFor="phone"
             >
               Phone No.
             </Label>
             <Input
               id="phone"
-              type="text"
+              type="tel"
+              inputMode="tel"
+              placeholder="+91 98765 43210"
               value={form.userPhone}
               readOnly={!editing}
               onChange={setField("userPhone")}
