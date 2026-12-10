@@ -50,7 +50,9 @@ next-env.d.ts
 !requirements.md
 !REQUIREMENTS.md
 *.docx
+*.pdf
 figures/
+reports/
 scripts/sync-vercel-env.cjs
 
 # local database (contains credential hashes - never commit)
